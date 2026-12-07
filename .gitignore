@@ -8,3 +8,7 @@ __pycache__/
 local_archives/
 cases/tata_steel_per/cross_to_nc.py
 cases/tata_steel_per/microhh_tools.py
+build_santis/
+build_santis_double/
+build_santis_single/
+cases/tata_steel_per/microhh
