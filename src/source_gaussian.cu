@@ -122,6 +122,9 @@ void Source_gaussian<TF>::update_time_dependent(Timeloop<TF>& timeloop)
                 throw std::runtime_error("Emission profiles with time dependent location/strength are not (yet) supported!");
             else
             {
+                // The kernel adds to the sum, it has to start from zero.
+                cudaMemset(norm_g, 0, sizeof(TF));
+
                 sgk_g::calc_norm_g<TF><<<gridGPU, blockGPU>>>(
                         norm_g,
                         gd.x_g, source_x0[n], sigma_x[n], line_x[n],
@@ -138,9 +141,11 @@ void Source_gaussian<TF>::update_time_dependent(Timeloop<TF>& timeloop)
                         gd.kstart, gd.kend,
                         gd.icells, gd.ijcells);
 
-                cudaMemcpy(&norm[n], norm_g, sizeof(long), cudaMemcpyDeviceToHost);
+                cudaMemcpy(&norm[n], norm_g, sizeof(TF), cudaMemcpyDeviceToHost);
             }
         }
+
+        cudaFree(norm_g);
 
         // Take sum over MPI tasks, in CPU version done inside kernel.
         master.sum(norm.data(), sourcelist.size());

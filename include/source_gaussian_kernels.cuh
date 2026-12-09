@@ -131,7 +131,6 @@ namespace Source_gaussian_kernels_g
     {
         namespace fm = Fast_math;
 
-        *sum = 0.;
         TF blob_norm = 0.;
         TF scaling;
 
