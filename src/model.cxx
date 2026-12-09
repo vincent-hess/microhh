@@ -357,7 +357,12 @@ void Model<TF>::exec()
     #ifdef USECUDA
         #ifdef _OPENMP
         omp_set_nested(1);
+        #ifdef USEMPI
+        // MPI is initialized without thread support, keep the output on the main thread.
+        const int nthreads_out=1;
+        #else
         const int nthreads_out=2;
+        #endif
         master.print_message("Running with %i OpenMP threads\n", omp_get_max_threads());
         #endif
     #else
@@ -504,7 +509,7 @@ void Model<TF>::exec()
                                 *thermo, *timeloop,
                                 itime, iotime);
 
-                        #pragma omp task default(shared)
+                        #pragma omp task default(shared) if(nthreads_out > 1)
                         calculate_statistics(iter, time, itime, idt, iotime, dt);
                     }
 
@@ -565,7 +570,7 @@ void Model<TF>::exec()
                         // leading to restart failures.
                         thermo->save(iotime);
 
-                        #pragma omp task default(shared)
+                        #pragma omp task default(shared) if(nthreads_out > 1)
                         {
                             timeloop->save(iotime, itime, idt, iteration);
                             fields  ->save(iotime);

@@ -46,9 +46,10 @@ if(NOT USECUDA)
   set(USECUDA FALSE)
 endif()
 
-# Crash on using CUDA and MPI together, not implemented yet.
-if(USEMPI AND USECUDA)
-  message(FATAL_ERROR "MPI support for CUDA runs is not supported yet")
+# CUDA runs with MPI pass device memory to MPI by default (GPU-aware MPI).
+# Set USEGPUAWAREMPI to FALSE on systems of which the MPI cannot handle device memory.
+if(NOT DEFINED USEGPUAWAREMPI)
+  set(USEGPUAWAREMPI TRUE)
 endif()
 
 # Load system specific settings if not set, force default.cmake.
@@ -84,6 +85,12 @@ if(USEMPI)
   message(STATUS "MPI: Enabled.")
   # add the necessary precompiler flag
   add_definitions("-DUSEMPI")
+  if(USECUDA AND USEGPUAWAREMPI)
+    message(STATUS "GPU-aware MPI: Enabled.")
+    add_definitions("-DUSEGPUAWAREMPI")
+  elseif(USECUDA)
+    message(STATUS "GPU-aware MPI: Disabled.")
+  endif()
 else()
   message(STATUS "MPI: Disabled.")
 endif()

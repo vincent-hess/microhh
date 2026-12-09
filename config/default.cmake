@@ -1,6 +1,12 @@
 # Switch between Intel and GCC:
 set(USEINTEL FALSE)
 
+# Select the MPI compiler wrapper for parallel GPU runs, the CUDA files include mpi.h:
+if(USEMPI AND USECUDA)
+    set(ENV{CXX} mpicxx)
+    set(CMAKE_CUDA_HOST_COMPILER mpicxx)
+endif()
+
 # Set compiler flags / options:
 if(USECUDA)
     set(USER_CXX_FLAGS "-std=c++17 -fopenmp")

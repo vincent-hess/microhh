@@ -24,6 +24,11 @@
 
 #include <mpi.h>
 #include <stdexcept>
+#ifdef USECUDA
+#include <cstdlib>
+#include <string>
+#include <cuda_runtime_api.h>
+#endif
 
 #include "grid.h"
 #include "defines.h"
@@ -81,6 +86,38 @@ void Master::start()
         throw std::runtime_error("MPI init error");
 
     print_message("Starting run on %d processes\n", md.nprocs);
+
+    #ifdef USECUDA
+    #if defined(USEGPUAWAREMPI) && defined(CRAY_MPICH_VERSION)
+    // Cray MPICH only accepts device memory if this variable is set, it crashes otherwise.
+    const char* gpu_support = std::getenv("MPICH_GPU_SUPPORT_ENABLED");
+    if (gpu_support == nullptr || std::string(gpu_support) != "1")
+        throw std::runtime_error("GPU runs with Cray MPICH need MPICH_GPU_SUPPORT_ENABLED=1");
+    #endif
+
+    // Select the GPU from the rank of the process within its node. This gives the
+    // correct device, whether the launcher exposes one or all GPUs to each process.
+    MPI_Comm commnode;
+    n = MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &commnode);
+    if (check_error(n))
+        throw std::runtime_error("MPI init error");
+
+    int mpiid_node;
+    n = MPI_Comm_rank(commnode, &mpiid_node);
+    if (check_error(n))
+        throw std::runtime_error("MPI init error");
+
+    MPI_Comm_free(&commnode);
+
+    int ngpus = 0;
+    if (cudaGetDeviceCount(&ngpus) != cudaSuccess || ngpus == 0)
+        throw std::runtime_error("No GPU available");
+
+    if (cudaSetDevice(mpiid_node % ngpus) != cudaSuccess)
+        throw std::runtime_error("Selection of GPU failed");
+
+    print_message("Process 0 uses GPU %d of the %d visible to it\n", mpiid_node % ngpus, ngpus);
+    #endif
 }
 
 void Master::init(Input& input)

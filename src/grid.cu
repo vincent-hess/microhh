@@ -28,7 +28,7 @@ template<typename TF>
 void Grid<TF>::prepare_device()
 {
     // Calculate optimal size thread blocks based on grid
-    gd.ithread_block = min(256, 16 * ((gd.itot / 16) + (gd.itot % 16 > 0)));
+    gd.ithread_block = min(256, 16 * ((gd.imax / 16) + (gd.imax % 16 > 0)));
     gd.jthread_block = 256 / gd.ithread_block;
 
     const int imemsize = gd.icells*sizeof(TF);
