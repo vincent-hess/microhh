@@ -25,6 +25,9 @@
 
 #ifdef USEMPI
 #include <mpi.h>
+#ifdef USECUDA
+#include "cuda_buffer.h"
+#endif
 #endif
 
 class Master;
@@ -66,6 +69,10 @@ class Boundary_cyclic
         MPI_Datatype northsouthedge_uint;   ///< MPI datatype containing the ghostcells at the north-south sides.
         MPI_Datatype eastwestedge2d_uint;   ///< MPI datatype containing the ghostcells for one slice at the east-west sides.
         MPI_Datatype northsouthedge2d_uint; ///< MPI datatype containing the ghostcells for one slice at the north-south sides.
+
+        #ifdef USECUDA
+        cuda_vector<TF> edge_g; ///< Buffer on the GPU for the edges that are sent and received.
+        #endif
         #endif
 };
 #endif

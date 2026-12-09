@@ -20,6 +20,7 @@
  * along with MicroHH.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <vector>
 #include "master.h"
 #include "grid.h"
 #include "boundary_cyclic.h"
@@ -50,6 +51,43 @@ namespace
     template<typename TF> MPI_Datatype mpi_fp_type();
     template<> MPI_Datatype mpi_fp_type<double>() { return MPI_DOUBLE; }
     template<> MPI_Datatype mpi_fp_type<float>() { return MPI_FLOAT; }
+
+    #ifdef USECUDA
+    // Exchange two edges through contiguous buffers. The edges are described as in MPI_Type_vector.
+    // MPI with GPU support checks each block of a strided datatype for device memory, which is very slow.
+    template<typename T>
+    void exchange_edges(
+            Master& master, T* const restrict data, const MPI_Datatype type,
+            const int out1, const int in1, const int out2, const int in2,
+            const int datacount, const int datablock, const int datastride,
+            const int n1, const int n2)
+    {
+        auto& md = master.get_MPI_data();
+
+        const int nedge = datacount*datablock;
+        std::vector<T> edge(4*nedge);
+
+        for (int c=0; c<datacount; ++c)
+            for (int b=0; b<datablock; ++b)
+            {
+                edge[b + c*datablock        ] = data[out1 + b + c*datastride];
+                edge[b + c*datablock + nedge] = data[out2 + b + c*datastride];
+            }
+
+        MPI_Isend(&edge[0      ], nedge, type, n1, 1, md.commxy, master.get_request_ptr());
+        MPI_Irecv(&edge[2*nedge], nedge, type, n2, 1, md.commxy, master.get_request_ptr());
+        MPI_Isend(&edge[nedge  ], nedge, type, n2, 2, md.commxy, master.get_request_ptr());
+        MPI_Irecv(&edge[3*nedge], nedge, type, n1, 2, md.commxy, master.get_request_ptr());
+        master.wait_all();
+
+        for (int c=0; c<datacount; ++c)
+            for (int b=0; b<datablock; ++b)
+            {
+                data[in1 + b + c*datastride] = edge[b + c*datablock + 2*nedge];
+                data[in2 + b + c*datastride] = edge[b + c*datablock + 3*nedge];
+            }
+    }
+    #endif
 }
 
 template<typename TF>
@@ -129,11 +167,17 @@ void Boundary_cyclic<TF>::exec(TF* const restrict data, Edge edge)
         const int eastin  = gd.iend;
 
         // Send and receive the ghost cells in east-west direction.
+        #ifdef USECUDA
+        exchange_edges(
+                master, data, mpi_fp_type<TF>(), eastout, westin, westout, eastin,
+                gd.jcells*gd.kcells, gd.igc, gd.icells, md.neast, md.nwest);
+        #else
         MPI_Isend(&data[eastout], ncount, eastwestedge, md.neast, 1, md.commxy, master.get_request_ptr());
         MPI_Irecv(&data[ westin], ncount, eastwestedge, md.nwest, 1, md.commxy, master.get_request_ptr());
         MPI_Isend(&data[westout], ncount, eastwestedge, md.nwest, 2, md.commxy, master.get_request_ptr());
         MPI_Irecv(&data[ eastin], ncount, eastwestedge, md.neast, 2, md.commxy, master.get_request_ptr());
         master.wait_all();
+        #endif
     }
 
     if (edge == Edge::North_south_edge || edge == Edge::Both_edges)
@@ -148,11 +192,17 @@ void Boundary_cyclic<TF>::exec(TF* const restrict data, Edge edge)
             const int northin  = gd.jend  *gd.icells;
 
             // Send and receive the ghost cells in the north-south direction.
+            #ifdef USECUDA
+            exchange_edges(
+                    master, data, mpi_fp_type<TF>(), northout, southin, southout, northin,
+                    gd.kcells, gd.icells*gd.jgc, gd.icells*gd.jcells, md.nnorth, md.nsouth);
+            #else
             MPI_Isend(&data[northout], ncount, northsouthedge, md.nnorth, 1, md.commxy, master.get_request_ptr());
             MPI_Irecv(&data[ southin], ncount, northsouthedge, md.nsouth, 1, md.commxy, master.get_request_ptr());
             MPI_Isend(&data[southout], ncount, northsouthedge, md.nsouth, 2, md.commxy, master.get_request_ptr());
             MPI_Irecv(&data[ northin], ncount, northsouthedge, md.nnorth, 2, md.commxy, master.get_request_ptr());
             master.wait_all();
+            #endif
         }
         // In case of 2D, fill all the ghost cells in the y-direction with the same value.
         else
@@ -196,11 +246,17 @@ void Boundary_cyclic<TF>::exec_2d(TF* const restrict data)
     const int northin  = gd.jend  *gd.icells;
 
     // First, send and receive the ghost cells in east-west direction.
+    #ifdef USECUDA
+    exchange_edges(
+            master, data, mpi_fp_type<TF>(), eastout, westin, westout, eastin,
+            gd.jcells, gd.igc, gd.icells, md.neast, md.nwest);
+    #else
     MPI_Isend(&data[eastout], ncount, eastwestedge2d, md.neast, 1, md.commxy, master.get_request_ptr());
     MPI_Irecv(&data[ westin], ncount, eastwestedge2d, md.nwest, 1, md.commxy, master.get_request_ptr());
     MPI_Isend(&data[westout], ncount, eastwestedge2d, md.nwest, 2, md.commxy, master.get_request_ptr());
     MPI_Irecv(&data[ eastin], ncount, eastwestedge2d, md.neast, 2, md.commxy, master.get_request_ptr());
     master.wait_all();
+    #endif
 
     // If the run is 3D, apply the BCs.
     if (gd.jtot > 1)
@@ -250,11 +306,17 @@ void Boundary_cyclic<TF>::exec(unsigned int* const restrict data, Edge edge)
         const int eastin  = gd.iend;
 
         // Send and receive the ghost cells in east-west direction.
+        #ifdef USECUDA
+        exchange_edges(
+                master, data, MPI_UNSIGNED, eastout, westin, westout, eastin,
+                gd.jcells*gd.kcells, gd.igc, gd.icells, md.neast, md.nwest);
+        #else
         MPI_Isend(&data[eastout], ncount, eastwestedge_uint, md.neast, 1, md.commxy, master.get_request_ptr());
         MPI_Irecv(&data[ westin], ncount, eastwestedge_uint, md.nwest, 1, md.commxy, master.get_request_ptr());
         MPI_Isend(&data[westout], ncount, eastwestedge_uint, md.nwest, 2, md.commxy, master.get_request_ptr());
         MPI_Irecv(&data[ eastin], ncount, eastwestedge_uint, md.neast, 2, md.commxy, master.get_request_ptr());
         master.wait_all();
+        #endif
     }
 
     if (edge == Edge::North_south_edge || edge == Edge::Both_edges)
@@ -269,11 +331,17 @@ void Boundary_cyclic<TF>::exec(unsigned int* const restrict data, Edge edge)
             const int northin  = gd.jend  *gd.icells;
 
             // Send and receive the ghost cells in the north-south direction.
+            #ifdef USECUDA
+            exchange_edges(
+                    master, data, MPI_UNSIGNED, northout, southin, southout, northin,
+                    gd.kcells, gd.icells*gd.jgc, gd.icells*gd.jcells, md.nnorth, md.nsouth);
+            #else
             MPI_Isend(&data[northout], ncount, northsouthedge_uint, md.nnorth, 1, md.commxy, master.get_request_ptr());
             MPI_Irecv(&data[ southin], ncount, northsouthedge_uint, md.nsouth, 1, md.commxy, master.get_request_ptr());
             MPI_Isend(&data[southout], ncount, northsouthedge_uint, md.nsouth, 2, md.commxy, master.get_request_ptr());
             MPI_Irecv(&data[ northin], ncount, northsouthedge_uint, md.nnorth, 2, md.commxy, master.get_request_ptr());
             master.wait_all();
+            #endif
         }
         // In case of 2D, fill all the ghost cells in the y-direction with the same value.
         else
@@ -317,11 +385,17 @@ void Boundary_cyclic<TF>::exec_2d(unsigned int* const restrict data)
     const int northin  = gd.jend  *gd.icells;
 
     // First, send and receive the ghost cells in east-west direction.
+    #ifdef USECUDA
+    exchange_edges(
+            master, data, MPI_UNSIGNED, eastout, westin, westout, eastin,
+            gd.jcells, gd.igc, gd.icells, md.neast, md.nwest);
+    #else
     MPI_Isend(&data[eastout], ncount, eastwestedge2d_uint, md.neast, 1, md.commxy, master.get_request_ptr());
     MPI_Irecv(&data[ westin], ncount, eastwestedge2d_uint, md.nwest, 1, md.commxy, master.get_request_ptr());
     MPI_Isend(&data[westout], ncount, eastwestedge2d_uint, md.nwest, 2, md.commxy, master.get_request_ptr());
     MPI_Irecv(&data[ eastin], ncount, eastwestedge2d_uint, md.neast, 2, md.commxy, master.get_request_ptr());
     master.wait_all();
+    #endif
 
     // If the run is 3D, apply the BCs.
     if (gd.jtot > 1)

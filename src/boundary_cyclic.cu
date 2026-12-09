@@ -20,6 +20,8 @@
  * along with MicroHH.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <type_traits>
+#include "master.h"
 #include "grid.h"
 #include "tools.h"
 #include "boundary_cyclic.h"
@@ -93,6 +95,100 @@ namespace
             }
         }
     }
+
+    #ifdef USEMPI
+    template<typename TF>
+    MPI_Datatype mpi_fp_type() { return std::is_same<TF, double>::value ? MPI_DOUBLE : MPI_FLOAT; }
+
+    // Copy the two edges that are sent to the neighbours into the first half of the buffer.
+    // An edge spans ni x nj x nk grid cells, out1 and out2 are the indices of its first cell.
+    template<typename TF> __global__
+    void pack_edges_g(TF* const __restrict__ edge, const TF* const __restrict__ data,
+                      const int out1, const int out2,
+                      const int ni, const int nj, const int nk,
+                      const int icells, const int ijcells)
+    {
+        const int i = blockIdx.x*blockDim.x + threadIdx.x;
+        const int j = blockIdx.y*blockDim.y + threadIdx.y;
+        const int k = blockIdx.z;
+
+        if (i < ni && j < nj && k < nk)
+        {
+            const int nedge = ni*nj*nk;
+            const int n     = i + j*ni + k*ni*nj;
+            const int ijk   = i + j*icells + k*ijcells;
+
+            edge[n        ] = data[out1 + ijk];
+            edge[n + nedge] = data[out2 + ijk];
+        }
+    }
+
+    // Copy the two edges that are received from the neighbours from the second half of the buffer.
+    template<typename TF> __global__
+    void unpack_edges_g(TF* const __restrict__ data, const TF* const __restrict__ edge,
+                        const int in1, const int in2,
+                        const int ni, const int nj, const int nk,
+                        const int icells, const int ijcells)
+    {
+        const int i = blockIdx.x*blockDim.x + threadIdx.x;
+        const int j = blockIdx.y*blockDim.y + threadIdx.y;
+        const int k = blockIdx.z;
+
+        if (i < ni && j < nj && k < nk)
+        {
+            const int nedge = ni*nj*nk;
+            const int n     = i + j*ni + k*ni*nj;
+            const int ijk   = i + j*icells + k*ijcells;
+
+            data[in1 + ijk] = edge[n + 2*nedge];
+            data[in2 + ijk] = edge[n + 3*nedge];
+        }
+    }
+
+    // Exchange two edges with the neighbours n1 and n2, as Boundary_cyclic::exec() does on the CPU.
+    template<typename TF>
+    void exchange_edges_g(
+            Master& master, cuda_vector<TF>& edge_g, TF* const data,
+            const int out1, const int in1, const int out2, const int in2,
+            const int ni, const int nj, const int nk,
+            const int icells, const int ijcells,
+            const int n1, const int n2,
+            const dim3 gridGPU, const dim3 blockGPU)
+    {
+        auto& md = master.get_MPI_data();
+
+        const int nedge = ni*nj*nk;
+        if (edge_g.size() < 4*nedge)
+            edge_g.allocate(4*nedge);
+
+        pack_edges_g<TF><<<gridGPU, blockGPU>>>(
+            edge_g.data(), data, out1, out2, ni, nj, nk, icells, ijcells);
+
+        #ifdef USEGPUAWAREMPI
+        // MPI reads the device memory, wait until the kernel has filled the buffer.
+        cuda_safe_call(cudaDeviceSynchronize());
+        TF* const edge = edge_g.data();
+        #else
+        // MPI cannot handle device memory, exchange the edges through the memory of the host.
+        std::vector<TF> edge_h(4*nedge);
+        cuda_safe_call(cudaMemcpy(edge_h.data(), edge_g.data(), 2*nedge*sizeof(TF), cudaMemcpyDeviceToHost));
+        TF* const edge = edge_h.data();
+        #endif
+
+        MPI_Isend(&edge[0      ], nedge, mpi_fp_type<TF>(), n1, 1, md.commxy, master.get_request_ptr());
+        MPI_Irecv(&edge[2*nedge], nedge, mpi_fp_type<TF>(), n2, 1, md.commxy, master.get_request_ptr());
+        MPI_Isend(&edge[nedge  ], nedge, mpi_fp_type<TF>(), n2, 2, md.commxy, master.get_request_ptr());
+        MPI_Irecv(&edge[3*nedge], nedge, mpi_fp_type<TF>(), n1, 2, md.commxy, master.get_request_ptr());
+        master.wait_all();
+
+        #ifndef USEGPUAWAREMPI
+        cuda_safe_call(cudaMemcpy(edge_g.data() + 2*nedge, &edge[2*nedge], 2*nedge*sizeof(TF), cudaMemcpyHostToDevice));
+        #endif
+
+        unpack_edges_g<TF><<<gridGPU, blockGPU>>>(
+            data, edge_g.data(), in1, in2, ni, nj, nk, icells, ijcells);
+    }
+    #endif
 }
 
 template<typename TF>
@@ -116,10 +212,32 @@ void Boundary_cyclic<TF>::exec_g(TF* data)
     dim3 gridGPUy (gridi_y,  gridj_y,  gd.kcells);
     dim3 blockGPUy(blocki_y, blockj_y, 1);
 
+    // With more than one process in a direction, the edges are exchanged with the neighbours.
+    // The east-west edges are exchanged first, to have the correct values in the corners.
+    #ifdef USEMPI
+    auto& md = master.get_MPI_data();
+
+    if (md.npx > 1)
+        exchange_edges_g(
+            master, edge_g, data,
+            gd.iend-gd.igc, 0, gd.istart, gd.iend,
+            gd.igc, gd.jcells, gd.kcells, gd.icells, gd.ijcells,
+            md.neast, md.nwest, gridGPUx, blockGPUx);
+    else
+    #endif
     boundary_cyclic_x_g<TF><<<gridGPUx,blockGPUx>>>(
         data, gd.icells, gd.jcells, gd.kcells,
         gd.istart, gd.jstart, gd.iend, gd.jend, gd.igc, gd.jgc);
 
+    #ifdef USEMPI
+    if (md.npy > 1)
+        exchange_edges_g(
+            master, edge_g, data,
+            (gd.jend-gd.jgc)*gd.icells, 0, gd.jstart*gd.icells, gd.jend*gd.icells,
+            gd.icells, gd.jgc, gd.kcells, gd.icells, gd.ijcells,
+            md.nnorth, md.nsouth, gridGPUy, blockGPUy);
+    else
+    #endif
     boundary_cyclic_y_g<TF><<<gridGPUy,blockGPUy>>>(
         data, gd.icells, gd.jcells, gd.kcells,
         gd.istart, gd.jstart, gd.iend, gd.jend, gd.igc, gd.jgc);
@@ -148,10 +266,30 @@ void Boundary_cyclic<TF>::exec_2d_g(TF* data)
     dim3 gridGPUy (gridi_y,  gridj_y,  1);
     dim3 blockGPUy(blocki_y, blockj_y, 1);
 
+    #ifdef USEMPI
+    auto& md = master.get_MPI_data();
+
+    if (md.npx > 1)
+        exchange_edges_g(
+            master, edge_g, data,
+            gd.iend-gd.igc, 0, gd.istart, gd.iend,
+            gd.igc, gd.jcells, 1, gd.icells, gd.ijcells,
+            md.neast, md.nwest, gridGPUx, blockGPUx);
+    else
+    #endif
     boundary_cyclic_x_g<TF><<<gridGPUx,blockGPUx>>>(
         data, gd.icells, gd.jcells, gd.kcells,
         gd.istart, gd.jstart, gd.iend, gd.jend, gd.igc, gd.jgc);
 
+    #ifdef USEMPI
+    if (md.npy > 1)
+        exchange_edges_g(
+            master, edge_g, data,
+            (gd.jend-gd.jgc)*gd.icells, 0, gd.jstart*gd.icells, gd.jend*gd.icells,
+            gd.icells, gd.jgc, 1, gd.icells, gd.ijcells,
+            md.nnorth, md.nsouth, gridGPUy, blockGPUy);
+    else
+    #endif
     boundary_cyclic_y_g<TF><<<gridGPUy,blockGPUy>>>(
         data, gd.icells, gd.jcells, gd.kcells,
         gd.istart, gd.jstart, gd.iend, gd.jend, gd.igc, gd.jgc);
