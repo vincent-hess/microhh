@@ -109,18 +109,27 @@ void Field3d_operators<TF>::calc_mean_profile_g(TF* const restrict prof, const T
     */
 
     // Optimized reduction method. This gives slightly different results compared to the CPU...
-    // Reduce 3D field excluding ghost cells and padding to jtot*kcells values
+    // Reduce 3D field excluding ghost cells and padding to jmax*kcells values
     auto tmp = fields.get_tmp_g();
 
     reduce_interior<TF>(
-        fld, tmp->fld_g, gd.itot, gd.istart, gd.iend, gd.jtot,
+        fld, tmp->fld_g, gd.imax, gd.istart, gd.iend, gd.jmax,
         gd.jstart, gd.jend, gd.kcells, 0, gd.icells, gd.ijcells, Sum_type);
 
-    // Reduce jtot*kcells to kcells values
+    // Reduce jmax*kcells to kcells values
     reduce_all<TF>(
-        tmp->fld_g, prof, gd.jtot*gd.kcells, gd.kcells, gd.jtot, Sum_type, scalefac);
+        tmp->fld_g, prof, gd.jmax*gd.kcells, gd.kcells, gd.jmax, Sum_type, scalefac);
 
     fields.release_tmp_g(tmp);
+
+    // Sum the profiles of all processes. A profile is small, this is done on the host.
+    if (master.get_MPI_data().nprocs > 1)
+    {
+        std::vector<TF> prof_h(gd.kcells);
+        cuda_safe_call(cudaMemcpy(prof_h.data(), prof, gd.kcells*sizeof(TF), cudaMemcpyDeviceToHost));
+        master.sum(prof_h.data(), gd.kcells);
+        cuda_safe_call(cudaMemcpy(prof, prof_h.data(), gd.kcells*sizeof(TF), cudaMemcpyHostToDevice));
+    }
 }
 
 template<typename TF>
@@ -131,8 +140,8 @@ TF Field3d_operators<TF>::calc_mean_2d_g(const TF* const restrict fld)
 
     const int blocki = gd.ithread_block;
     const int blockj = gd.jthread_block;
-    const int gridi  = gd.itot/blocki + (gd.itot%blocki > 0);
-    const int gridj  = gd.jtot/blockj + (gd.jtot%blockj > 0);
+    const int gridi  = gd.imax/blocki + (gd.imax%blocki > 0);
+    const int gridj  = gd.jmax/blockj + (gd.jmax%blockj > 0);
 
     dim3 gridGPU(gridi, gridj);
     dim3 blockGPU(blocki, blockj);
@@ -142,7 +151,7 @@ TF Field3d_operators<TF>::calc_mean_2d_g(const TF* const restrict fld)
     cuda_safe_call(cudaMalloc(&mean_value_g, sizeof(TF)));
     cudaMemcpy(mean_value_g, &mean_value, sizeof(TF), cudaMemcpyHostToDevice);
 
-    // Very naive reduction from itot*jtot to single value.
+    // Very naive reduction from imax*jmax to single value.
     get_mean_2d<<<gridGPU, blockGPU>>>(
         mean_value_g, fld, scalefac,
         gd.istart, gd.iend,
@@ -153,6 +162,8 @@ TF Field3d_operators<TF>::calc_mean_2d_g(const TF* const restrict fld)
 
     cudaMemcpy(&mean_value, mean_value_g, sizeof(TF), cudaMemcpyDeviceToHost);
     cudaFree(mean_value_g);
+
+    master.sum(&mean_value, 1);
 
     return mean_value;
 }
@@ -168,19 +179,21 @@ TF Field3d_operators<TF>::calc_mean_g(const TF* const restrict fld)
 
     auto tmp = fields.get_tmp_g();
 
-    // Reduce 3D field excluding ghost cells and padding to jtot*ktot values
-    reduce_interior<TF>(fld, tmp->fld_g, gd.itot, gd.istart, gd.iend, gd.jtot, gd.jstart, gd.jend, gd.ktot, gd.kstart, gd.icells, gd.ijcells, Sum_type);
-    // Reduce jtot*ktot to ktot values
+    // Reduce 3D field excluding ghost cells and padding to jmax*ktot values
+    reduce_interior<TF>(fld, tmp->fld_g, gd.imax, gd.istart, gd.iend, gd.jmax, gd.jstart, gd.jend, gd.ktot, gd.kstart, gd.icells, gd.ijcells, Sum_type);
+    // Reduce jmax*ktot to ktot values
     for (int k=0; k<gd.ktot; ++k)
     {
-        reduce_all<TF> (&tmp->fld_g[gd.jtot*k], &tmp->fld_g[gd.jtot*gd.ktot+k], gd.jtot, 1., gd.jtot, Sum_type, gd.dz[k+gd.kstart]);
+        reduce_all<TF> (&tmp->fld_g[gd.jmax*k], &tmp->fld_g[gd.jmax*gd.ktot+k], gd.jmax, 1., gd.jmax, Sum_type, gd.dz[k+gd.kstart]);
     }
     // Reduce ktot values to a single value
-    reduce_all<TF>     (&tmp->fld_g[gd.jtot*gd.ktot], tmp->fld_g, gd.ktot, 1, gd.ktot, Sum_type, scalefac);
+    reduce_all<TF>     (&tmp->fld_g[gd.jmax*gd.ktot], tmp->fld_g, gd.ktot, 1, gd.ktot, Sum_type, scalefac);
     // Copy back result from GPU
     cuda_safe_call(cudaMemcpy(&mean_value, tmp->fld_g, sizeof(TF), cudaMemcpyDeviceToHost));
 
     fields.release_tmp_g(tmp);
+
+    master.sum(&mean_value, 1);
 
     return mean_value;
 }
@@ -196,16 +209,18 @@ TF Field3d_operators<TF>::calc_max_g(const TF* const restrict fld)
 
     auto tmp = fields.get_tmp_g();
 
-    // Reduce 3D field excluding ghost cells and padding to jtot*ktot values
-    reduce_interior<TF>(fld, tmp->fld_g, gd.itot, gd.istart, gd.iend, gd.jtot, gd.jstart, gd.jend, gd.ktot, gd.kstart, gd.icells, gd.ijcells, Max_type);
-    // Reduce jtot*ktot to ktot values
-    reduce_all<TF>     (tmp->fld_g, &tmp->fld_g[gd.jtot*gd.ktot], gd.jtot*gd.ktot, gd.ktot, gd.jtot, Max_type, scalefac);
+    // Reduce 3D field excluding ghost cells and padding to jmax*ktot values
+    reduce_interior<TF>(fld, tmp->fld_g, gd.imax, gd.istart, gd.iend, gd.jmax, gd.jstart, gd.jend, gd.ktot, gd.kstart, gd.icells, gd.ijcells, Max_type);
+    // Reduce jmax*ktot to ktot values
+    reduce_all<TF>     (tmp->fld_g, &tmp->fld_g[gd.jmax*gd.ktot], gd.jmax*gd.ktot, gd.ktot, gd.jmax, Max_type, scalefac);
     // Reduce ktot values to a single value
-    reduce_all<TF>     (&tmp->fld_g[gd.jtot*gd.ktot], tmp->fld_g, gd.ktot, 1, gd.ktot, Max_type, scalefac);
+    reduce_all<TF>     (&tmp->fld_g[gd.jmax*gd.ktot], tmp->fld_g, gd.ktot, 1, gd.ktot, Max_type, scalefac);
     // Copy back result from GPU
     cuda_safe_call(cudaMemcpy(&max_value, tmp->fld_g, sizeof(TF), cudaMemcpyDeviceToHost));
 
     fields.release_tmp_g(tmp);
+
+    master.max(&max_value, 1);
 
     return max_value;
 }
