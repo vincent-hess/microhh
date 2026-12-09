@@ -87,17 +87,17 @@ namespace Pres_2_kernels
                 const TF* const __restrict__ rhoref,
                 const TF* const __restrict__ bmati,
                 const TF* const __restrict__ bmatj,
-                const int kstart, const int kmax)
+                const int kstart, const int kmax,
+                const int ioffset, const int joffset)
         {
             const int ijk = g(i, j, k);
 
-            // CvH this needs to be taken into account in case of an MPI run
-            // iindex = mpi->mpicoordy * iblock + i;
-            // jindex = mpi->mpicoordx * jblock + j;
-            // b[ijk] = dz[k+kgc]*dz[k+kgc] * (bmati[iindex]+bmatj[jindex]) - (a[k]+c[k]);
-            //  if(iindex == 0 && jindex == 0)
+            // The wave numbers of this process in an MPI run. The offsets are mpicoordy*iblock and
+            // mpicoordx*jblock, because the field is turned 90 degrees to avoid two transposes.
+            const int iindex = ioffset + i;
+            const int jindex = joffset + j;
 
-            b[ijk] = dz[k+kstart]*dz[k+kstart] * rhoref[k+kstart]*(bmati[i]+bmatj[j]) - (a[k]+c[k]);
+            b[ijk] = dz[k+kstart]*dz[k+kstart] * rhoref[k+kstart]*(bmati[iindex]+bmatj[jindex]) - (a[k]+c[k]);
             p[ijk] = dz[k+kstart]*dz[k+kstart] * p[ijk];
 
             if (level.distance_to_start() == 0)
@@ -109,7 +109,7 @@ namespace Pres_2_kernels
             else if (level.distance_to_end() == 0)
             {
                 // For wave number 0, which contains average, set pressure at top to zero
-                if (i == 0 && j == 0)
+                if (iindex == 0 && jindex == 0)
                     b[ijk] -= c[k];
                 else
                     b[ijk] += c[k];

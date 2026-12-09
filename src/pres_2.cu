@@ -253,6 +253,7 @@ template<typename TF>
 void Pres_2<TF>::exec(double dt, Stats<TF>& stats)
 {
     auto& gd = grid.get_grid_data();
+    auto& md = master.get_MPI_data();
 
     // Grid layout for KL/CL launches over interior, including ghost cells.
     Grid_layout grid_layout_int = {
@@ -272,14 +273,23 @@ void Pres_2<TF>::exec(double dt, Stats<TF>& stats)
             gd.imax,
             gd.imax*gd.jmax};
 
-    // Grid layout for KL/CL launches over 2D, excluding ghost cells.
-    Grid_layout grid_layout_2d_nogc = {
-            0, gd.imax,
-            0, gd.jmax,
+    // Grid layouts for KL/CL launches of the solver, excluding ghost cells. The solver works on
+    // the field after the transforms, of which a process holds iblock x jblock wave numbers.
+    Grid_layout grid_layout_block = {
+            0, gd.iblock,
+            0, gd.jblock,
+            0, gd.kmax,
+            1,
+            gd.iblock,
+            gd.iblock*gd.jblock};
+
+    Grid_layout grid_layout_2d_block = {
+            0, gd.iblock,
+            0, gd.jblock,
             0, 1,
             1,
-            gd.imax,
-            gd.imax*gd.jmax};
+            gd.iblock,
+            gd.iblock*gd.jblock};
 
     const int blocki = gd.ithread_block;
     const int blockj = gd.jthread_block;
@@ -324,18 +334,19 @@ void Pres_2<TF>::exec(double dt, Stats<TF>& stats)
     fft_forward(fields.sd.at("p")->fld_g, tmp1->fld_g, tmp2->fld_g);
 
     launch_grid_kernel<Pres_2_kernels::solve_in_g<TF>>(
-            grid_layout_nogc,
+            grid_layout_block,
             fields.sd.at("p")->fld_g.view(),
             tmp1->fld_g,
             tmp2->fld_g.view(),
             a_g, c_g, gd.dz_g,
             fields.rhoref_g,
             bmati_g, bmatj_g,
-            gd.kstart, gd.kmax);
+            gd.kstart, gd.kmax,
+            md.mpicoordy*gd.iblock, md.mpicoordx*gd.jblock);
 
     // DOES NOT WORK (YET):
     launch_grid_kernel<Pres_2_kernels::tdma_g<TF>>(
-            grid_layout_2d_nogc,
+            grid_layout_2d_block,
             a_g,
             tmp2->fld_g,
             c_g,

@@ -48,6 +48,18 @@ class Transpose
         void exec_yz(TF* const restrict, TF* const restrict); ///< Changes the transpose orientation from y to z.
         void exec_zy(TF* const restrict, TF* const restrict); ///< Changes the transpose orientation from z to y.
 
+        #if defined(USECUDA) && defined(USEMPI)
+        // GPU versions, with the received field, the sent field and a work array on the device.
+        // In the y-orientation y runs fastest, to have contiguous rows for the FFT.
+        // exec_xy_g and exec_yx_g overwrite the sent field.
+        void exec_zx_g(TF* const, TF* const, TF* const); ///< Changes the transpose orientation from z to x.
+        void exec_xz_g(TF* const, TF* const, TF* const); ///< Changes the transpose orientation from x to z.
+        void exec_xy_g(TF* const, TF* const, TF* const); ///< changes the transpose orientation from x to y.
+        void exec_yx_g(TF* const, TF* const, TF* const); ///< Changes the transpose orientation from y to x.
+        void exec_yz_g(TF* const, TF* const, TF* const); ///< Changes the transpose orientation from y to z.
+        void exec_zy_g(TF* const, TF* const, TF* const); ///< Changes the transpose orientation from z to y.
+        #endif
+
     private:
         Master& master;
         Grid<TF>& grid;

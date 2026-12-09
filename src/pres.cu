@@ -203,6 +203,28 @@ namespace
         if( check_cufft(cufftExecC2R(plan, (cufftComplex*)tmp, (cufftReal*)p)) )
             throw std::runtime_error("FFT error");
     }
+
+    #ifdef USEMPI
+    // Launch complex_TF_x_g for a field of nk slices with nrow rows of n values.
+    template<typename TF>
+    void complex_TF_x(TF* const cdata, TF* const ddata,
+                      const int n, const int nrow, const int nk, const bool forward)
+    {
+        const int blocki = 64;
+        const int blockj = 4;
+        const int gridi  = (n/2+1)/blocki + ((n/2+1)%blocki > 0);
+        const int gridj  = nrow/blockj + (nrow%blockj > 0);
+
+        dim3 gridGPU (gridi, gridj, nk);
+        dim3 blockGPU(blocki, blockj, 1);
+
+        if (std::is_same<TF, double>::value)
+            complex_TF_x_g<TF, cufftDoubleComplex><<<gridGPU,blockGPU>>>((cufftDoubleComplex*)cdata, ddata, n, nrow, n*nrow, (n/2+1)*nrow, forward);
+        else
+            complex_TF_x_g<TF, cufftComplex      ><<<gridGPU,blockGPU>>>((cufftComplex*)cdata,       ddata, n, nrow, n*nrow, (n/2+1)*nrow, forward);
+        cuda_check_error();
+    }
+    #endif
 }
 
 #ifdef USECUDA
@@ -229,16 +251,17 @@ void Pres<TF>::make_cufft_plan()
     int o_idist   = gd.itot/2+1;
     int o_jdist   = 1;
 
-    // Get memory estimate of batched FFT over entire field.
+    // Get memory estimate of batched FFT over entire field. With more than one process, the batches
+    // are the rows of the x- and y-orientation of the transposes: jmax*kblock and iblock*kblock rows.
     size_t work_size, total_work_size=0;
 
-    check_cufft(cufftEstimateMany(rank, i_ni, i_ni, i_istride, i_idist,     o_ni, o_istride, o_idist,     cufft_to_complex<TF>(),   gd.jtot*gd.ktot, &work_size));
+    check_cufft(cufftEstimateMany(rank, i_ni, i_ni, i_istride, i_idist,     o_ni, o_istride, o_idist,     cufft_to_complex<TF>(),   gd.jmax*gd.kblock, &work_size));
     total_work_size += work_size;
-    check_cufft(cufftEstimateMany(rank, i_ni, o_ni, o_istride, o_idist,     i_ni, i_istride, i_idist,     cufft_from_complex<TF>(), gd.jtot*gd.ktot, &work_size));
+    check_cufft(cufftEstimateMany(rank, i_ni, o_ni, o_istride, o_idist,     i_ni, i_istride, i_idist,     cufft_from_complex<TF>(), gd.jmax*gd.kblock, &work_size));
     total_work_size += work_size;
-    check_cufft(cufftEstimateMany(rank, i_nj, i_nj, i_istride, gd.jtot,     o_nj, o_istride, gd.jtot/2+1, cufft_to_complex<TF>(),   gd.itot*gd.ktot, &work_size));
+    check_cufft(cufftEstimateMany(rank, i_nj, i_nj, i_istride, gd.jtot,     o_nj, o_istride, gd.jtot/2+1, cufft_to_complex<TF>(),   gd.iblock*gd.kblock, &work_size));
     total_work_size += work_size;
-    check_cufft(cufftEstimateMany(rank, i_nj, o_nj, o_istride, gd.jtot/2+1, i_nj, i_istride, gd.jtot,     cufft_from_complex<TF>(), gd.itot*gd.ktot, &work_size));
+    check_cufft(cufftEstimateMany(rank, i_nj, o_nj, o_istride, gd.jtot/2+1, i_nj, i_istride, gd.jtot,     cufft_from_complex<TF>(), gd.iblock*gd.kblock, &work_size));
     total_work_size += work_size;
 
     // Get available memory GPU
@@ -253,8 +276,11 @@ void Pres<TF>::make_cufft_plan()
     master.print_message("Available memory pre-FFT = " + std::to_string(free_mem));
     master.print_message("Memory margin = " + std::to_string(margin));
 
+    // The FFT per slice does not work on the orientations of the transposes.
+    const bool one_process = (master.get_MPI_data().nprocs == 1);
+
     int nerror = 0;
-    if (force_FFT_per_slice || free_mem - margin < total_work_size)
+    if (one_process && (force_FFT_per_slice || free_mem - margin < total_work_size))
     {
         FFT_per_slice = true;
         nerror += check_cufft(cufftPlanMany(&iplanf, rank, i_ni, i_ni, i_istride, i_idist,     o_ni, o_istride, o_idist,     cufft_to_complex<TF>(),   gd.jtot));
@@ -270,10 +296,10 @@ void Pres<TF>::make_cufft_plan()
     else
     {
         FFT_per_slice = false;
-        nerror += check_cufft(cufftPlanMany(&iplanf, rank, i_ni, i_ni, i_istride, i_idist,     o_ni, o_istride, o_idist,     cufft_to_complex<TF>(),   gd.jtot*gd.ktot));
-        nerror += check_cufft(cufftPlanMany(&iplanb, rank, i_ni, o_ni, o_istride, o_idist,     i_ni, i_istride, i_idist,     cufft_from_complex<TF>(), gd.jtot*gd.ktot));
-        nerror += check_cufft(cufftPlanMany(&jplanf, rank, i_nj, i_nj, i_istride, gd.jtot,     o_nj, o_istride, gd.jtot/2+1, cufft_to_complex<TF>(),   gd.itot*gd.ktot));
-        nerror += check_cufft(cufftPlanMany(&jplanb, rank, i_nj, o_nj, o_istride, gd.jtot/2+1, i_nj, i_istride, gd.jtot,     cufft_from_complex<TF>(), gd.itot*gd.ktot));
+        nerror += check_cufft(cufftPlanMany(&iplanf, rank, i_ni, i_ni, i_istride, i_idist,     o_ni, o_istride, o_idist,     cufft_to_complex<TF>(),   gd.jmax*gd.kblock));
+        nerror += check_cufft(cufftPlanMany(&iplanb, rank, i_ni, o_ni, o_istride, o_idist,     i_ni, i_istride, i_idist,     cufft_from_complex<TF>(), gd.jmax*gd.kblock));
+        nerror += check_cufft(cufftPlanMany(&jplanf, rank, i_nj, i_nj, i_istride, gd.jtot,     o_nj, o_istride, gd.jtot/2+1, cufft_to_complex<TF>(),   gd.iblock*gd.kblock));
+        nerror += check_cufft(cufftPlanMany(&jplanb, rank, i_nj, o_nj, o_istride, gd.jtot/2+1, i_nj, i_istride, gd.jtot,     cufft_from_complex<TF>(), gd.iblock*gd.kblock));
         master.print_message("cuFFT strategy: batched over entire 3D field\n");
     }
 
@@ -316,6 +342,26 @@ void Pres<TF>::fft_forward(TF* __restrict__ p, TF* __restrict__ tmp1, TF* __rest
 
     // Not sure how else to do this in parts of this routine
     bool TF_is_double = std::is_same<TF, double>::value;
+
+    #ifdef USEMPI
+    // With more than one process, transpose the field between the transforms, as on the CPU.
+    if (master.get_MPI_data().nprocs > 1)
+    {
+        Transpose<TF> transpose(master, grid);
+
+        transpose.exec_zx_g(tmp2, p, tmp1);
+        cufft_forward_wrapper<TF>(iplanf, tmp2, tmp1);
+        complex_TF_x<TF>(tmp1, p, gd.itot, gd.jmax, gd.kblock, true);
+
+        transpose.exec_xy_g(tmp2, p, tmp1);
+        cufft_forward_wrapper<TF>(jplanf, tmp2, tmp1);
+        complex_TF_x<TF>(tmp1, p, gd.jtot, gd.iblock, gd.kblock, true);
+
+        transpose.exec_yz_g(p, p, tmp1);
+
+        return;
+    }
+    #endif
 
     // Forward FFT in the x-direction.
     if (FFT_per_slice) // Batched FFT per horizontal slice
@@ -418,6 +464,29 @@ void Pres<TF>::fft_backward(TF* __restrict__ p, TF* __restrict__ tmp1, TF* __res
 
     // Not sure how else to do this in parts of this routine
     bool TF_is_double = std::is_same<TF, double>::value;
+
+    #ifdef USEMPI
+    // With more than one process, transpose the field between the transforms, as on the CPU.
+    if (master.get_MPI_data().nprocs > 1)
+    {
+        Transpose<TF> transpose(master, grid);
+
+        transpose.exec_zy_g(tmp2, p, tmp1);
+        complex_TF_x<TF>(tmp1, tmp2, gd.jtot, gd.iblock, gd.kblock, false);
+        cufft_backward_wrapper<TF>(jplanb, tmp1, p);
+
+        transpose.exec_yx_g(tmp2, p, tmp1);
+        complex_TF_x<TF>(tmp1, tmp2, gd.itot, gd.jmax, gd.kblock, false);
+        cufft_backward_wrapper<TF>(iplanb, tmp1, p);
+
+        transpose.exec_xz_g(p, p, tmp1);
+
+        normalize_g<TF><<<gridGPU,blockGPU>>>(p, gd.imax, gd.jmax, gd.ktot, TF(1.)/(gd.itot*gd.jtot));
+        cuda_check_error();
+
+        return;
+    }
+    #endif
 
     // Backward FFT in the y-direction.
     if (gd.jtot > 1)
