@@ -89,8 +89,14 @@ namespace
         TF* const as_mpi = as;
         #else
         // MPI cannot handle device memory, exchange the blocks through the memory of the host.
-        std::vector<TF> ar_h(np*nblock);
-        std::vector<TF> as_h(np*nblock);
+        // The buffers are kept between the calls.
+        static std::vector<TF> ar_h;
+        static std::vector<TF> as_h;
+        if (ar_h.size() < np*nblock)
+        {
+            ar_h.resize(np*nblock);
+            as_h.resize(np*nblock);
+        }
         cuda_safe_call(cudaMemcpy(as_h.data(), as, np*nblock*sizeof(TF), cudaMemcpyDeviceToHost));
         TF* const ar_mpi = ar_h.data();
         TF* const as_mpi = as_h.data();

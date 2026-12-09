@@ -170,7 +170,10 @@ namespace
         TF* const edge = edge_g.data();
         #else
         // MPI cannot handle device memory, exchange the edges through the memory of the host.
-        std::vector<TF> edge_h(4*nedge);
+        // The buffer is kept between the calls.
+        static std::vector<TF> edge_h;
+        if (edge_h.size() < 4*nedge)
+            edge_h.resize(4*nedge);
         cuda_safe_call(cudaMemcpy(edge_h.data(), edge_g.data(), 2*nedge*sizeof(TF), cudaMemcpyDeviceToHost));
         TF* const edge = edge_h.data();
         #endif
