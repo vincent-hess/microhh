@@ -1593,18 +1593,19 @@ void Radiation_rrtmgp<TF>::exec_individual_column_stats(
 {
     auto& gd = grid.get_grid_data();
 
-    const int n_stat_col = column.get_n_columns();
+    // Get the column indices on CPU and GPU.
+    std::vector<int> col_i;
+    std::vector<int> col_j;
+    column.get_column_locations(col_i, col_j);
+
+    // Only the columns of this process: with MPI these are not all columns.
+    const int n_stat_col = col_i.size();
 
     // We can safely do nothing if there are no columns on this proc.
     if (n_stat_col == 0)
         return;
 
     auto tmp = fields.get_tmp();
-
-    // Get the column indices on CPU and GPU.
-    std::vector<int> col_i;
-    std::vector<int> col_j;
-    column.get_column_locations(col_i, col_j);
 
     int* col_i_g = column.get_column_location_g("i");
     int* col_j_g = column.get_column_location_g("j");
