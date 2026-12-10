@@ -125,9 +125,12 @@ void Column<TF>::prepare_device()
 template<typename TF>
 void Column<TF>::clear_device()
 {
-    int n = get_n_columns();
+    // Only the processes that hold columns have allocated the arrays, as in prepare_device().
+    std::vector<int> col_i;
+    std::vector<int> col_j;
+    get_column_locations(col_i, col_j);
 
-    if (n > 0)
+    if (col_i.size() > 0)
     {
         cuda_safe_call(cudaFree(col_i_g));
         cuda_safe_call(cudaFree(col_j_g));

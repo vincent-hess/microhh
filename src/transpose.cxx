@@ -126,6 +126,25 @@ void Transpose<TF>::exec_zx(TF* const restrict ar, TF* const restrict as)
     const int jj = gd.imax;
     const int kk = gd.imax*gd.jmax;
 
+    #ifdef USECUDA
+    // MPI with GPU support checks each block of a strided datatype for device memory, which is very slow.
+    // The rows are received in a contiguous buffer and copied to their place from there.
+    const int nrow = gd.jmax*gd.kblock;
+    std::vector<TF> buffer(md.npx*nrow*gd.imax);
+
+    for (int n=0; n<md.npx; ++n)
+    {
+        MPI_Isend(&as[n*gd.kblock*kk], ncount, transposez, n, tag, md.commx, master.get_request_ptr());
+        MPI_Irecv(&buffer[n*nrow*gd.imax], ncount, transposez, n, tag, md.commx, master.get_request_ptr());
+    }
+
+    master.wait_all();
+
+    for (int n=0; n<md.npx; ++n)
+        for (int c=0; c<nrow; ++c)
+            for (int i=0; i<gd.imax; ++i)
+                ar[n*jj + c*gd.itot + i] = buffer[(n*nrow + c)*gd.imax + i];
+    #else
     for (int n=0; n<md.npx; ++n)
     {
         // Determine where to fetch the data and where to store it.
@@ -138,6 +157,7 @@ void Transpose<TF>::exec_zx(TF* const restrict ar, TF* const restrict as)
     }
 
     master.wait_all();
+    #endif
 }
 
 template<typename TF>
@@ -152,6 +172,24 @@ void Transpose<TF>::exec_xz(TF* const restrict ar, TF* const restrict as)
     const int jj = gd.imax;
     const int kk = gd.imax*gd.jmax;
 
+    #ifdef USECUDA
+    // The rows are copied to a contiguous buffer and sent from there, see exec_zx().
+    const int nrow = gd.jmax*gd.kblock;
+    std::vector<TF> buffer(md.npx*nrow*gd.imax);
+
+    for (int n=0; n<md.npx; ++n)
+        for (int c=0; c<nrow; ++c)
+            for (int i=0; i<gd.imax; ++i)
+                buffer[(n*nrow + c)*gd.imax + i] = as[n*jj + c*gd.itot + i];
+
+    for (int n=0; n<md.npx; ++n)
+    {
+        MPI_Isend(&buffer[n*nrow*gd.imax], ncount, transposez, n, tag, md.commx, master.get_request_ptr());
+        MPI_Irecv(&ar[n*gd.kblock*kk], ncount, transposez, n, tag, md.commx, master.get_request_ptr());
+    }
+
+    master.wait_all();
+    #else
     for (int n=0; n<md.npx; ++n)
     {
         // Determine where to fetch the data and where to store it.
@@ -164,6 +202,7 @@ void Transpose<TF>::exec_xz(TF* const restrict ar, TF* const restrict as)
     }
 
     master.wait_all();
+    #endif
 }
 
 template<typename TF>
