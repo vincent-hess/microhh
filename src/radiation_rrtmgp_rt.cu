@@ -1003,6 +1003,12 @@ void Radiation_rrtmgp_rt<TF>::prepare_device()
 {
     auto& gd = grid.get_grid_data();
 
+    #ifdef USEMPI
+    // The ray tracer treats the grid of a process as periodic, which is wrong on a split domain.
+    if (master.get_MPI_data().nprocs > 1)
+        throw std::runtime_error("Radiation \"rrtmgp_rt\" does not work on a domain that is split over more than one GPU");
+    #endif
+
     // Set the memory pool.
     int ngpt_pool = 0;
     int nbnd_pool = 0;
