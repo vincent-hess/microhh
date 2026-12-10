@@ -33,3 +33,7 @@ if(USECUDA)
     set(USER_CUDA_NVCC_FLAGS_DEBUG "-O0 -g -DCUDACHECKS")
     add_definitions(-DRTE_RRTMGP_GPU_MEMPOOL_CUDA)
 endif()
+
+# Gather 2D slices (cross-sections, 2D fields) on one process and write them without MPI-IO.
+# MPI-IO syncs every file, which takes about 30 ms per slice on the scratch file system.
+add_definitions(-DDISABLE_2D_MPIIO=1)
