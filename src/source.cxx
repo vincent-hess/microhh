@@ -59,6 +59,8 @@ Source<TF>::Source(Master& masterin, Grid<TF>& gridin, Fields<TF>& fieldsin, Inp
     // Age tracers. Every entry of `agelist` gets the prognostic scalar `<entry>_age`, which
     // grows by the emitted tracers of `agetracer[<entry>]` (default: the entry itself) per
     // second. The ratio of the two is the mean time since emission.
+    // With `swage_follow` (default) the age tracer takes the diffusivity, the open boundaries,
+    // the limiters and the decay of its tracer, the first one if there are several.
     sw_age = input.get_item<bool>("source", "swage", "", false);
 
     if (sw_age)
@@ -66,6 +68,7 @@ Source<TF>::Source(Master& masterin, Grid<TF>& gridin, Fields<TF>& fieldsin, Inp
         auto& gd = grid.get_grid_data();
         const std::string group_name = "default";
 
+        const bool sw_age_follow = input.get_item<bool>("source", "swage_follow", "", true);
         const std::vector<std::string> agelist = input.get_list<std::string>("source", "agelist", "");
 
         for (const std::string& name : agelist)
@@ -80,7 +83,14 @@ Source<TF>::Source(Master& masterin, Grid<TF>& gridin, Fields<TF>& fieldsin, Inp
 
             const std::string age_name = name + "_age";
             fields.init_prognostic_field(age_name, "Age concentration of " + name, "s", group_name, gd.sloc, false);
-            fields.sp.at(age_name)->visc = input.get_item<TF>("fields", "svisc", age_name);
+
+            if (sw_age_follow)
+            {
+                fields.sp.at(age_name)->visc = fields.sp.at(tracers[0])->visc;
+                fields.reference_name[age_name] = tracers[0];
+            }
+            else
+                fields.sp.at(age_name)->visc = input.get_item<TF>("fields", "svisc", age_name);
 
             age_map[age_name] = tracers;
         }

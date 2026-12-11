@@ -953,7 +953,9 @@ void Advec_2i5<TF>::create(Stats<TF>& stats)
 {
     for (auto& s : fields.sp)
     {
-        if (std::find(fluxlimit_list.begin(), fluxlimit_list.end(), s.first) != fluxlimit_list.end())
+        // A scalar that follows another one (age tracer) is limited with it.
+        if (std::find(fluxlimit_list.begin(), fluxlimit_list.end(), s.first) != fluxlimit_list.end() ||
+            std::find(fluxlimit_list.begin(), fluxlimit_list.end(), fields.get_reference_name(s.first)) != fluxlimit_list.end())
             sp_limit.push_back(s.first);
         else
             sp_no_limit.push_back(s.first);

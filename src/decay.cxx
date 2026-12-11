@@ -67,7 +67,10 @@ void Decay<TF>::init(Input& inputin)
 {
     for (auto& it : fields.st)
     {
-        const std::string type = inputin.get_item<std::string>("decay", "swdecay", it.first, "0");
+        // A scalar that follows another one (age tracer) takes its decay.
+        const std::string name = fields.get_reference_name(it.first);
+
+        const std::string type = inputin.get_item<std::string>("decay", "swdecay", name, "0");
         if (type == "0")
         {
             // Cycle to avoid reading unneeded namelist options.
@@ -76,7 +79,7 @@ void Decay<TF>::init(Input& inputin)
         else if (type == "exponential")
         {
             dmap[it.first].type = Decay_type::exponential;
-            dmap[it.first].timescale = inputin.get_item<TF>("decay", "timescale", it.first);
+            dmap[it.first].timescale = inputin.get_item<TF>("decay", "timescale", name);
         }
         else
             throw std::runtime_error("Invalid option for \"decay type\"");

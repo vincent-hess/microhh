@@ -63,6 +63,13 @@ Limiter<TF>::Limiter(Master& masterin, Grid<TF>& gridin, Fields<TF>& fieldsin, D
     master(masterin), grid(gridin), fields(fieldsin), diff(diffin)
 {
     limit_list = inputin.get_list<std::string>("limiter", "limitlist", "", std::vector<std::string>());
+
+    // A scalar that follows another one (age tracer) is limited with it.
+    for (auto& it : fields.reference_name)
+        if (std::find(limit_list.begin(), limit_list.end(), it.second) != limit_list.end() &&
+            std::find(limit_list.begin(), limit_list.end(), it.first) == limit_list.end())
+            limit_list.push_back(it.first);
+
     limit_sgstke = (diffin.get_switch() == Diffusion_type::Diff_tke2);
 }
 

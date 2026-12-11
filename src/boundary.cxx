@@ -270,6 +270,12 @@ void Boundary<TF>::process_bcs(Input& input)
 
     // Read the scalars for which free inflow / outflow conditions are applied.
     scalar_outflow = input.get_list<std::string>("boundary", "scalar_outflow", "", std::vector<std::string>());
+
+    // A scalar that follows another one (age tracer) gets its open boundaries.
+    for (auto& it : fields.reference_name)
+        if (std::find(scalar_outflow.begin(), scalar_outflow.end(), it.second) != scalar_outflow.end() &&
+            std::find(scalar_outflow.begin(), scalar_outflow.end(), it.first) == scalar_outflow.end())
+            scalar_outflow.push_back(it.first);
 }
 
 template<typename TF>
@@ -426,6 +432,13 @@ void Boundary<TF>::process_inflow(
 
         for (auto& scalar : scalar_outflow)
         {
+            // A scalar that follows another one (age tracer) enters with zero: no age without tracer.
+            if (fields.get_reference_name(scalar) != scalar)
+            {
+                inflow_profiles[scalar] = std::vector<TF>(gd.kcells);
+                continue;
+            }
+
             tdep_outflow.emplace(scalar, new Timedep<TF>(master, grid, scalar+"_inflow", true));
             tdep_outflow.at(scalar)->create_timedep_prof(input_nc, offset, "time_ls");
             inflow_profiles[scalar] = std::vector<TF>(gd.kcells);
@@ -437,7 +450,8 @@ void Boundary<TF>::process_inflow(
         for (auto& scalar : scalar_outflow)
         {
             std::vector<TF> prof = std::vector<TF>(gd.kcells);
-            if (!swtimedep_outflow)
+            // A scalar that follows another one (age tracer) enters with zero: no age without tracer.
+            if (!swtimedep_outflow && fields.get_reference_name(scalar) == scalar)
                 init_group.get_variable(prof, scalar+"_inflow", {0}, {gd.ktot});
             std::rotate(prof.rbegin(), prof.rbegin() + gd.kstart, prof.rend());
             inflow_profiles.emplace(scalar, prof);
