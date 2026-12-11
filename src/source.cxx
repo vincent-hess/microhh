@@ -31,16 +31,84 @@
 #include "source_gaussian.h"
 #include "source_3d.h"
 
+#ifndef USECUDA
+namespace
+{
+    template<typename TF>
+    void add_age_tend(
+            TF* const restrict tend, const TF* const restrict tracer,
+            const int istart, const int iend, const int jstart, const int jend, const int kstart, const int kend,
+            const int jj, const int kk)
+    {
+        for (int k=kstart; k<kend; ++k)
+            for (int j=jstart; j<jend; ++j)
+                #pragma ivdep
+                for (int i=istart; i<iend; ++i)
+                {
+                    const int ijk = i + j*jj + k*kk;
+                    tend[ijk] += tracer[ijk];
+                }
+    }
+}
+#endif
+
 template<typename TF>
 Source<TF>::Source(Master& masterin, Grid<TF>& gridin, Fields<TF>& fieldsin, Input& input) :
     master(masterin), grid(gridin), fields(fieldsin)
 {
+    // Age tracers. Every entry of `agelist` gets the prognostic scalar `<entry>_age`, which
+    // grows by the emitted tracers of `agetracer[<entry>]` (default: the entry itself) per
+    // second. The ratio of the two is the mean time since emission.
+    sw_age = input.get_item<bool>("source", "swage", "", false);
+
+    if (sw_age)
+    {
+        auto& gd = grid.get_grid_data();
+        const std::string group_name = "default";
+
+        const std::vector<std::string> agelist = input.get_list<std::string>("source", "agelist", "");
+
+        for (const std::string& name : agelist)
+        {
+            const std::vector<std::string> tracers = input.get_list<std::string>(
+                    "source", "agetracer", name, std::vector<std::string>{name});
+
+            for (const std::string& tracer : tracers)
+                if (fields.sp.find(tracer) == fields.sp.end())
+                    throw std::runtime_error(
+                            "Age tracer \"" + name + "\": \"" + tracer + "\" is not a prognostic scalar.");
+
+            const std::string age_name = name + "_age";
+            fields.init_prognostic_field(age_name, "Age concentration of " + name, "s", group_name, gd.sloc, false);
+            fields.sp.at(age_name)->visc = input.get_item<TF>("fields", "svisc", age_name);
+
+            age_map[age_name] = tracers;
+        }
+    }
 }
 
 template<typename TF>
 Source<TF>::~Source()
 {
 }
+
+#ifndef USECUDA
+template<typename TF>
+void Source<TF>::exec_age()
+{
+    if (!sw_age)
+        return;
+
+    auto& gd = grid.get_grid_data();
+
+    for (auto& it : age_map)
+        for (const std::string& tracer : it.second)
+            add_age_tend<TF>(
+                    fields.st.at(it.first)->fld.data(), fields.sp.at(tracer)->fld.data(),
+                    gd.istart, gd.iend, gd.jstart, gd.jend, gd.kstart, gd.kend,
+                    gd.icells, gd.ijcells);
+}
+#endif
 
 template<typename TF>
 std::shared_ptr<Source<TF>> Source<TF>::factory(

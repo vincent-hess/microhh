@@ -23,7 +23,10 @@
 #ifndef SOURCE_H
 #define SOURCE_H
 
+#include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 class Master;
 class Input;
@@ -48,6 +51,8 @@ class Source
         virtual void exec(Thermo<TF>&, Timeloop<TF>&) = 0;
         virtual void update_time_dependent(Timeloop<TF>&) = 0;
 
+        void exec_age(); ///< Let the age tracers grow by the emitted tracers that they follow.
+
         #ifdef USECUDA
         virtual void prepare_device() = 0;
         #endif
@@ -56,5 +61,8 @@ class Source
         Master& master; ///< Pointer to master class.
         Grid<TF>& grid; ///< Pointer to grid class.
         Fields<TF>& fields; ///< Pointer to fields class.
+
+        bool sw_age; ///< Switch for the age tracers.
+        std::map<std::string, std::vector<std::string>> age_map; ///< Age tracer and the emitted tracers that it follows.
 };
 #endif

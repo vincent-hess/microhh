@@ -452,6 +452,9 @@ void Model<TF>::exec()
                 // Add point and line sources of scalars.
                 source->exec(*thermo, *timeloop);
 
+                // Let the age tracers of the sources grow.
+                source->exec_age();
+
                 // Canopy drag.
                 canopy->exec();
 
