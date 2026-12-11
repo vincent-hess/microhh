@@ -210,6 +210,7 @@ namespace Advec_monotonic
         const int kk2 = 2*kk;
 
         int k = kstart;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -219,6 +220,7 @@ namespace Advec_monotonic
             }
 
         k = kstart+1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -227,6 +229,7 @@ namespace Advec_monotonic
                 st[ijk] = flux_lim_bot(w[ijk], s[ijk-kk2], s[ijk-kk1], s[ijk], s[ijk+kk1]);
             }
 
+        #pragma omp parallel for
         for (int k=kstart+2; k<kend-1; ++k)
             for (int j=jstart; j<jend; ++j)
                 #pragma ivdep
@@ -237,6 +240,7 @@ namespace Advec_monotonic
                 }
 
         k = kend-1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -246,6 +250,7 @@ namespace Advec_monotonic
             }
 
         k = kend;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)

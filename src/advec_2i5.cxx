@@ -739,6 +739,7 @@ namespace
         const int kk3 = 3*kk;
 
         int k = kstart+1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -749,6 +750,7 @@ namespace
             }
 
         k = kstart+2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -758,6 +760,7 @@ namespace
                         - std::abs(interp2(w[ijk-ii1], w[ijk])) * interp3_ws(s[ijk-kk2], s[ijk-kk1], s[ijk    ], s[ijk+kk1]);
             }
 
+        #pragma omp parallel for
         for (int k=kstart+3; k<kend-2; ++k)
             for (int j=jstart; j<jend; ++j)
                 #pragma ivdep
@@ -769,6 +772,7 @@ namespace
                 }
 
         k = kend-2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -779,6 +783,7 @@ namespace
             }
 
         k = kend-1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -801,6 +806,7 @@ namespace
         const int kk3 = 3*kk;
 
         int k = kstart+1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -811,6 +817,7 @@ namespace
             }
 
         k = kstart+2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -820,6 +827,7 @@ namespace
                         - std::abs(interp2(w[ijk-jj1], w[ijk])) * interp3_ws(s[ijk-kk2], s[ijk-kk1], s[ijk    ], s[ijk+kk1]);
             }
 
+        #pragma omp parallel for
         for (int k=kstart+3; k<kend-2; ++k)
             for (int j=jstart; j<jend; ++j)
                 #pragma ivdep
@@ -831,6 +839,7 @@ namespace
                 }
 
         k = kend-2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -841,6 +850,7 @@ namespace
             }
 
         k = kend-1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -860,6 +870,7 @@ namespace
         const int kk1 = 1*kk;
         const int kk2 = 2*kk;
 
+        #pragma omp parallel for
         for (int k=kstart; k<kend+1; ++k)
             for (int j=jstart; j<jend; ++j)
                 #pragma ivdep
@@ -881,6 +892,7 @@ namespace
         const int kk3 = 3*kk;
 
         int k = kstart+1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -891,6 +903,7 @@ namespace
             }
 
         k = kstart+2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -900,6 +913,7 @@ namespace
                         - std::abs(w[ijk]) * interp3_ws(s[ijk-kk2], s[ijk-kk1], s[ijk    ], s[ijk+kk1]);
             }
 
+        #pragma omp parallel for
         for (int k=kstart+3; k<kend-2; ++k)
             for (int j=jstart; j<jend; ++j)
                 #pragma ivdep
@@ -911,6 +925,7 @@ namespace
                 }
 
         k = kend-2;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -921,6 +936,7 @@ namespace
             }
 
         k = kend-1;
+        #pragma omp parallel for
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)

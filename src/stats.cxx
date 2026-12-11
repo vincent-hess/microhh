@@ -443,19 +443,18 @@ namespace
     }
 
     template<typename TF>
-    std::pair<TF, int> calc_path(
+    std::pair<double, int> calc_path(
             const TF* const restrict data, const TF* const restrict dz, const TF* const restrict rho,
             const unsigned int* const mask, const unsigned int flag, const int* const nmask,
             const int istart, const int iend, const int jstart, const int jend, const int kstart, const int kend,
             const int jj, const int kk)
     {
         int nmask_proj = 0;
-        TF path = TF(0.);
 
+        // Count the columns with at least one point in the mask.
+        #pragma omp parallel for reduction(+:nmask_proj)
         for (int j=jstart; j<jend; ++j)
-            #pragma ivdep
             for (int i=istart; i<iend; ++i)
-            {
                 for (int k=kstart; k<kend; ++k)
                 {
                     const int ijk = i + j*jj + k*kk;
@@ -466,18 +465,28 @@ namespace
                     }
                 }
 
-                if (nmask_proj > 0)
+        // Sum in double precision, a single precision sum over all points loses its digits on large grids.
+        // The sum per level keeps the result independent of the number of threads.
+        std::vector<double> path_k(kend, 0.);
+
+        #pragma omp parallel for
+        for (int k=kstart; k<kend; ++k)
+        {
+            double tmp = 0.;
+            for (int j=jstart; j<jend; ++j)
+                #pragma ivdep
+                for (int i=istart; i<iend; ++i)
                 {
-                    for (int k=kstart; k<kend; ++k)
-                    {
-                        const int ijk = i + j*jj + k*kk;
-                        if (in_mask<bool>(mask[ijk], flag))
-                        {
-                            path += data[ijk]*rho[k]*dz[k];
-                        }
-                    }
+                    const int ijk = i + j*jj + k*kk;
+                    tmp += in_mask<double>(mask[ijk], flag) * data[ijk];
                 }
-            }
+
+            path_k[k] = tmp*rho[k]*dz[k];
+        }
+
+        double path = 0.;
+        for (int k=kstart; k<kend; ++k)
+            path += path_k[k];
 
         return std::make_pair(path, nmask_proj);
     }
@@ -492,6 +501,7 @@ namespace
         int cover = 0.;
         int nmaskcover = 0;
 
+        #pragma omp parallel for reduction(+:cover, nmaskcover)
         for (int j=jstart; j<jend; ++j)
             #pragma ivdep
             for (int i=istart; i<iend; ++i)
@@ -1716,7 +1726,7 @@ void Stats<TF>::calc_stats_path(
         {
             set_flag(flag, nmask, m.second, fld.loc[2]);
 
-            std::pair<TF, int> path = calc_path(
+            std::pair<double, int> path = calc_path(
                     fld.fld.data(), gd.dz.data(),
                     fields.rhoref.data(),
                     mfield.data(), flag, nmask,
