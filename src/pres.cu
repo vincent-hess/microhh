@@ -270,7 +270,7 @@ void Pres<TF>::make_cufft_plan()
 
     // Note BvS: this margin is highly arbitrary, but for large cases,
     // the 2D and 3D batched FFTs are equally fast, so it does not really matter...
-    size_t margin = 5 * (gd.kcells + 6) * gd.ijcells * sizeof(TF) + 1e9/4;
+    size_t margin = static_cast<size_t>(5) * (gd.kcells + 6) * gd.ijcells * sizeof(TF) + 250000000;
 
     master.print_message("Total memory = " + std::to_string(total_mem));
     master.print_message("Available memory pre-FFT = " + std::to_string(free_mem));
