@@ -167,6 +167,14 @@ class Fields
 
         std::map<std::string, bool> required_read;
 
+        std::map<std::string, std::string> reference_name; ///< Scalars that follow the settings of another scalar (age tracers).
+
+        std::string get_reference_name(const std::string& name) const ///< The scalar whose settings `name` follows, else `name`.
+        {
+            const auto it = reference_name.find(name);
+            return (it == reference_name.end()) ? name : it->second;
+        }
+
         /*
          *Device (GPU) functions and variables
          */

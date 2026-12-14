@@ -23,7 +23,10 @@
 #ifndef SOURCE_H
 #define SOURCE_H
 
+#include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 class Master;
 class Input;
@@ -32,6 +35,8 @@ template<typename> class Grid;
 template<typename> class Fields;
 template<typename> class Timeloop;
 template<typename> class Thermo;
+template<typename> class Dump;
+template<typename> class Cross;
 
 
 template<typename TF>
@@ -48,6 +53,12 @@ class Source
         virtual void exec(Thermo<TF>&, Timeloop<TF>&) = 0;
         virtual void update_time_dependent(Timeloop<TF>&) = 0;
 
+        void exec_age(); ///< Let the age tracers grow by the emitted tracers that they follow.
+
+        void create_output(Dump<TF>&, Cross<TF>&);   ///< Take the ages requested in the dumps and cross-sections.
+        void exec_dump(Dump<TF>&, unsigned long);    ///< Write the requested ages as 3D fields.
+        void exec_cross(Cross<TF>&, unsigned long);  ///< Write the requested ages as cross-sections.
+
         #ifdef USECUDA
         virtual void prepare_device() = 0;
         #endif
@@ -56,5 +67,14 @@ class Source
         Master& master; ///< Pointer to master class.
         Grid<TF>& grid; ///< Pointer to grid class.
         Fields<TF>& fields; ///< Pointer to fields class.
+
+        bool sw_age; ///< Switch for the age tracers.
+        std::map<std::string, std::vector<std::string>> age_map; ///< Age tracer and the emitted tracers that it follows.
+
+        TF age_threshold; ///< No age where the tracer is below this fraction of its maximum in the domain.
+        std::vector<std::string> age_dumplist;  ///< Ages written as 3D fields.
+        std::vector<std::string> age_crosslist; ///< Ages written as cross-sections.
+
+        void calc_age(TF*, const std::string&); ///< Age [s] of entry `<name>` of `agelist`.
 };
 #endif

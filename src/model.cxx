@@ -287,6 +287,7 @@ void Model<TF>::load()
     buffer->create(*input, *input_nc, *stats);
     force->create(*input, *input_nc, *stats);
     source->create(*input, *timeloop, *input_nc);
+    source->create_output(*dump, *cross);
     canopy->create(*input, *input_nc, *stats);
     particle_bin->create(*timeloop);
     aerosol->create(*input, *input_nc, *stats);
@@ -463,6 +464,9 @@ void Model<TF>::exec()
 
                 // Add point and line sources of scalars.
                 source->exec(*thermo, *timeloop);
+
+                // Let the age tracers of the sources grow.
+                source->exec_age();
 
                 // Canopy drag.
                 canopy->exec();
@@ -743,6 +747,7 @@ void Model<TF>::calculate_statistics(int iteration, double time, unsigned long i
         ib       ->exec_cross(*cross, iotime);
         boundary ->exec_cross(*cross, iotime);
         chemistry->exec_cross(*cross, iotime);
+        source   ->exec_cross(*cross, iotime);
     }
 
     // Save the 3d dumps to disk.
@@ -753,6 +758,7 @@ void Model<TF>::calculate_statistics(int iteration, double time, unsigned long i
         fields   ->exec_dump(*dump, iotime);
         thermo   ->exec_dump(*dump, iotime);
         microphys->exec_dump(*dump, iotime);
+        source   ->exec_dump(*dump, iotime);
     }
 
     // Save the trajectories.
