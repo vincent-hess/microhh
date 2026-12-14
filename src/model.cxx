@@ -358,8 +358,13 @@ void Model<TF>::exec()
         #ifdef _OPENMP
         omp_set_nested(1);
         #ifdef USEMPI
-        // MPI is initialized without thread support, keep the output on the main thread.
+        // The output runs on a second thread if MPI allows calls from two threads.
+        #ifdef USEOUTPUTTHREAD
+        const int nthreads_out = master.get_sw_output_thread() ? 2 : 1;
+        #else
         const int nthreads_out=1;
+        #endif
+        master.print_message("Output on %s\n", (nthreads_out > 1) ? "a second thread" : "the main thread");
         #else
         const int nthreads_out=2;
         #endif
@@ -370,6 +375,13 @@ void Model<TF>::exec()
         omp_set_num_threads(1);
         const int nthreads_out=1;
         #endif
+    #endif
+
+    // With MPI the columns are not written beside an output task, see below.
+    #if defined(USEOUTPUTTHREAD) && defined(_OPENMP)
+    const bool columns_before_task = (nthreads_out > 1);
+    #else
+    const bool columns_before_task = false;
     #endif
 
 
@@ -492,7 +504,20 @@ void Model<TF>::exec()
                         radiation->exec_individual_column_stats(*column, *thermo, *microphys, *timeloop, *stats, *aerosol, *background);
                     }
 
-                    if (stats->do_statistics(itime) || cross->do_cross(itime) || dump->do_dump(itime, idt) || trajectory->do_trajectory(itime))
+                    auto exec_columns = [&]()
+                    {
+                        fields   ->exec_column(*column);
+                        thermo   ->exec_column(*column);
+                        radiation->exec_column(*column, *thermo, *timeloop);
+                        boundary ->exec_column(*column);
+                        microphys->exec_column(*column);
+
+                        #pragma omp critical
+                        column   ->exec(iter, time, itime);
+                    };
+
+                    const bool output_event = stats->do_statistics(itime) || cross->do_cross(itime) || dump->do_dump(itime, idt) || trajectory->do_trajectory(itime);
+                    if (output_event)
                     {
                         #ifdef USECUDA
                         #pragma omp taskwait
@@ -509,20 +534,30 @@ void Model<TF>::exec()
                                 *thermo, *timeloop,
                                 itime, iotime);
 
-                        #pragma omp task default(shared) if(nthreads_out > 1)
-                        calculate_statistics(iter, time, itime, idt, iotime, dt);
+                        // The columns write their file inside the lock that the statistics use, with
+                        // MPI calls in it. Beside an output task two processes could wait for each other.
+                        if (columns_before_task && column->do_column(itime))
+                            exec_columns();
+
+                        #pragma omp task default(shared) firstprivate(iter, time, itime, idt, iotime, dt) if(nthreads_out > 1)
+                        {
+                            #ifdef USEOUTPUTTHREAD
+                            master.set_in_output_task(true);
+                            #endif
+                            calculate_statistics(iter, time, itime, idt, iotime, dt);
+                            #ifdef USEOUTPUTTHREAD
+                            master.set_in_output_task(false);
+                            #endif
+                        }
                     }
 
-                    if (column->do_column(itime))
+                    if (column->do_column(itime) && !(columns_before_task && output_event))
                     {
-                        fields   ->exec_column(*column);
-                        thermo   ->exec_column(*column);
-                        radiation->exec_column(*column, *thermo, *timeloop);
-                        boundary ->exec_column(*column);
-                        microphys->exec_column(*column);
-
-                        #pragma omp critical
-                        column   ->exec(iter, time, itime);
+                        if (columns_before_task)
+                        {
+                            #pragma omp taskwait
+                        }
+                        exec_columns();
                     }
 
                 }
@@ -570,11 +605,17 @@ void Model<TF>::exec()
                         // leading to restart failures.
                         thermo->save(iotime);
 
-                        #pragma omp task default(shared) if(nthreads_out > 1)
+                        #pragma omp task default(shared) firstprivate(iotime, itime, idt, iteration) if(nthreads_out > 1)
                         {
+                            #ifdef USEOUTPUTTHREAD
+                            master.set_in_output_task(true);
+                            #endif
                             timeloop->save(iotime, itime, idt, iteration);
                             fields  ->save(iotime);
                             boundary->save(iotime, *thermo);
+                            #ifdef USEOUTPUTTHREAD
+                            master.set_in_output_task(false);
+                            #endif
                         }
                     }
                 }
@@ -743,6 +784,13 @@ void Model<TF>::setup_stats()
             thermo   ->backward_device();
             microphys->backward_device();
             chemistry->backward_device();
+        }
+        else
+        {
+            // After a restart save the fields on the host are up to date, but the base state of the
+            // output is that of the save: take over what is time dependent, for the masks.
+            #pragma omp taskwait
+            thermo->backward_device();
         }
         #endif
 

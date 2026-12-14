@@ -50,7 +50,7 @@ Field3d<TF>::~Field3d()
 }
 
 template<typename TF>
-int Field3d<TF>::init()
+int Field3d<TF>::init(const bool sum_errors)
 {
     const Grid_data<TF>& gd = grid.get_grid_data();
 
@@ -80,7 +80,8 @@ int Field3d<TF>::init()
         master.print_message(msg);
         nerror++;
     }
-    master.sum(&nerror, 1);
+    if (sum_errors)
+        master.sum(&nerror, 1);
 
     if (nerror)
         throw std::runtime_error("In Field3d::init");

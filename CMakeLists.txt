@@ -52,6 +52,13 @@ if(NOT DEFINED USEGPUAWAREMPI)
   set(USEGPUAWAREMPI TRUE)
 endif()
 
+# CUDA runs with MPI do their output in a task on a second thread, which needs an MPI that
+# can be called from two threads at once (MPI_THREAD_MULTIPLE).
+# Set USEOUTPUTTHREAD to FALSE on systems of which the MPI cannot do that.
+if(NOT DEFINED USEOUTPUTTHREAD)
+  set(USEOUTPUTTHREAD TRUE)
+endif()
+
 # Load system specific settings if not set, force default.cmake.
 if(NOT SYST)
   set(SYST default)
@@ -90,6 +97,12 @@ if(USEMPI)
     add_definitions("-DUSEGPUAWAREMPI")
   elseif(USECUDA)
     message(STATUS "GPU-aware MPI: Disabled.")
+  endif()
+  if(USECUDA AND USEOUTPUTTHREAD)
+    message(STATUS "Output thread with MPI: Enabled.")
+    add_definitions("-DUSEOUTPUTTHREAD")
+  elseif(USECUDA)
+    message(STATUS "Output thread with MPI: Disabled.")
   endif()
 else()
   message(STATUS "MPI: Disabled.")

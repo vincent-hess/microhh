@@ -1456,14 +1456,20 @@ unsigned long Thermo_moist<TF>::get_time_limit(unsigned long idt, const double d
 template<typename TF>
 void Thermo_moist<TF>::get_mask(Stats<TF>& stats, std::string mask_name)
 {
+    // In GPU runs the masks can be made in the output task: use the base state of the output.
+    #ifdef USECUDA
+    const bool is_stat = true;
+    #else
+    const bool is_stat = false;
+    #endif
 
     if (mask_name == "ql")
     {
         auto ql = fields.get_tmp();
         auto qlh = fields.get_tmp();
 
-        get_thermo_field(*ql, "ql", true, false);
-        get_thermo_field(*qlh, "ql_h", true, false);
+        get_thermo_field(*ql, "ql", true, is_stat);
+        get_thermo_field(*qlh, "ql_h", true, is_stat);
 
         stats.set_mask_thres(mask_name, *ql, *qlh, 0., Stats_mask_type::Plus);
 
@@ -1475,8 +1481,8 @@ void Thermo_moist<TF>::get_mask(Stats<TF>& stats, std::string mask_name)
         auto ql = fields.get_tmp();
         auto qlh = fields.get_tmp();
 
-        get_thermo_field(*ql, "ql", true, false);
-        get_thermo_field(*qlh, "ql_h", true, false);
+        get_thermo_field(*ql, "ql", true, is_stat);
+        get_thermo_field(*qlh, "ql_h", true, is_stat);
 
         stats.set_mask_thres(mask_name, *ql, *qlh, 0., Stats_mask_type::Plus);
 
@@ -1568,10 +1574,18 @@ void Thermo_moist<TF>::get_thermo_field(
     // Pass dummy as rhoref,bs.thvref to prevent overwriting base state
     if (bs.swupdatebasestate)
     {
+        #ifdef USECUDA
+        const TF* const thl_mean = is_stat ? thl_mean_stats.data() : fields.sp.at("thl")->fld_mean.data();
+        const TF* const qt_mean  = is_stat ? qt_mean_stats .data() : fields.sp.at("qt" )->fld_mean.data();
+        #else
+        const TF* const thl_mean = fields.sp.at("thl")->fld_mean.data();
+        const TF* const qt_mean  = fields.sp.at("qt" )->fld_mean.data();
+        #endif
+
         auto tmp = fields.get_tmp();
         calc_base_state(base.pref.data(), base.prefh.data(), &tmp->fld[0*gd.kcells], &tmp->fld[1*gd.kcells], &tmp->fld[2*gd.kcells],
-                        &tmp->fld[3*gd.kcells], base.exnref.data(), base.exnrefh.data(), fields.sp.at("thl")->fld_mean.data(),
-                        fields.sp.at("qt")->fld_mean.data(), base.pbot, gd.kstart, gd.kend, gd.z.data(), gd.dz.data(), gd.dzh.data());
+                        &tmp->fld[3*gd.kcells], base.exnref.data(), base.exnrefh.data(), thl_mean,
+                        qt_mean, base.pbot, gd.kstart, gd.kend, gd.z.data(), gd.dz.data(), gd.dzh.data());
         fields.release_tmp(tmp);
     }
 
@@ -1911,6 +1925,10 @@ void Thermo_moist<TF>::create_stats(Stats<TF>& stats)
     const std::string group_name = "thermo";
 
     bs_stats = bs;
+    #ifdef USECUDA
+    thl_mean_stats = fields.sp.at("thl")->fld_mean;
+    qt_mean_stats  = fields.sp.at("qt")->fld_mean;
+    #endif
 
     // Add variables to the statistics
     if (stats.get_switch())
@@ -2207,7 +2225,11 @@ void Thermo_moist<TF>::exec_stats(Stats<TF>& stats)
         stats.set_prof("rhoh"   , bs_stats.rhorefh);
     }
 
+    #ifdef USECUDA
+    stats.set_time_series("zi", gd.z[calc_zi(thl_mean_stats.data(), gd.kstart, gd.kend, 1)]);
+    #else
     stats.set_time_series("zi", gd.z[get_bl_depth()]);
+    #endif
 }
 
 #ifndef USECUDA

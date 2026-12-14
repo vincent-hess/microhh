@@ -34,6 +34,10 @@
 #include "defines.h"
 #include "master.h"
 
+#ifdef USEOUTPUTTHREAD
+thread_local bool Master::in_output_task = false;
+#endif
+
 Master::Master()
 {
     initialized = false;
@@ -48,6 +52,12 @@ Master::~Master()
     if (allocated)
     {
         delete[] reqs;
+        #ifdef USEOUTPUTTHREAD
+        delete[] reqs_out;
+        MPI_Comm_free(&md_out.commxy);
+        MPI_Comm_free(&md_out.commx);
+        MPI_Comm_free(&md_out.commy);
+        #endif
         MPI_Comm_free(&md.commxy);
         MPI_Comm_free(&md.commx);
         MPI_Comm_free(&md.commy);
@@ -62,7 +72,14 @@ Master::~Master()
 void Master::start()
 {
     // initialize the MPI
+    #ifdef USEOUTPUTTHREAD
+    // The output can run in a task on a second thread that calls MPI as well.
+    int provided;
+    int n = MPI_Init_thread(NULL, NULL, MPI_THREAD_MULTIPLE, &provided);
+    mpi_thread_multiple = (provided >= MPI_THREAD_MULTIPLE);
+    #else
     int n = MPI_Init(NULL, NULL);
+    #endif
     if (check_error(n))
         throw std::runtime_error("MPI init error");
 
@@ -115,6 +132,10 @@ void Master::start()
 
     if (cudaSetDevice(mpiid_node % ngpus) != cudaSuccess)
         throw std::runtime_error("Selection of GPU failed");
+
+    #ifdef USEOUTPUTTHREAD
+    gpu_device = mpiid_node % ngpus;
+    #endif
 
     print_message("Process 0 uses GPU %d of the %d visible to it\n", mpiid_node % ngpus, ngpus);
     #endif
@@ -198,6 +219,36 @@ void Master::init(Input& input)
     reqs  = new MPI_Request[npmax*2];
     reqsn = 0;
 
+    #ifdef USEOUTPUTTHREAD
+    // The output task gets copies of the communicators, which keep the Cartesian topology,
+    // and its own requests. Without MPI_THREAD_MULTIPLE the output stays on the main thread.
+    sw_output_thread = input.get_item<bool>("master", "swoutputthread", "", true);
+    if (sw_output_thread && !mpi_thread_multiple)
+    {
+        print_message("MPI provides no MPI_THREAD_MULTIPLE: output on the main thread\n");
+        sw_output_thread = false;
+    }
+
+    // The task is an OpenMP task.
+    #ifndef _OPENMP
+    sw_output_thread = false;
+    #endif
+
+    md_out = md;
+    n = MPI_Comm_dup(md.commxy, &md_out.commxy);
+    if (check_error(n))
+        throw std::runtime_error("MPI init error");
+    n = MPI_Comm_dup(md.commx, &md_out.commx);
+    if (check_error(n))
+        throw std::runtime_error("MPI init error");
+    n = MPI_Comm_dup(md.commy, &md_out.commy);
+    if (check_error(n))
+        throw std::runtime_error("MPI init error");
+
+    reqs_out  = new MPI_Request[npmax*2];
+    reqsn_out = 0;
+    #endif
+
     allocated = true;
 }
 
@@ -221,9 +272,29 @@ int Master::check_error(int n)
     return 0;
 }
 
+#ifdef USEOUTPUTTHREAD
+void Master::set_in_output_task(const bool in_task)
+{
+    in_output_task = in_task && sw_output_thread;
+
+    // GPU-aware MPI looks at the buffers it gets: the thread of the task needs the GPU of the process.
+    if (in_output_task && cudaSetDevice(gpu_device) != cudaSuccess)
+        throw std::runtime_error("Selection of GPU failed");
+}
+#endif
+
 MPI_Request* Master::get_request_ptr()
 {
     // Get a request out of the pointer and increment the counter.
+    #ifdef USEOUTPUTTHREAD
+    if (in_output_task)
+    {
+        MPI_Request* req = &reqs_out[reqsn_out];
+        ++reqsn_out;
+        return req;
+    }
+    #endif
+
     MPI_Request* req = &reqs[reqsn];
     ++reqsn;
     return req;
@@ -232,6 +303,15 @@ MPI_Request* Master::get_request_ptr()
 void Master::wait_all()
 {
     // Wait for MPI processes and reset the number of pending requests.
+    #ifdef USEOUTPUTTHREAD
+    if (in_output_task)
+    {
+        MPI_Waitall(reqsn_out, reqs_out, MPI_STATUSES_IGNORE);
+        reqsn_out = 0;
+        return;
+    }
+    #endif
+
     MPI_Waitall(reqsn, reqs, MPI_STATUSES_IGNORE);
     reqsn = 0;
 }
@@ -239,67 +319,67 @@ void Master::wait_all()
 // CvH obsolete: do all broadcasts over the MPI_COMM_WORLD, to avoid complications in the input file reading
 void Master::broadcast(char *data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_CHAR, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_CHAR, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::broadcast(signed char *data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_SIGNED_CHAR, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_SIGNED_CHAR, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::broadcast(int* data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_INT, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_INT, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::broadcast(unsigned long* data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_UNSIGNED_LONG, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_UNSIGNED_LONG, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::broadcast(double* data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_DOUBLE, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_DOUBLE, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::broadcast(float* data, int datasize, int mpiid_to_send)
 {
-    MPI_Bcast(data, datasize, MPI_FLOAT, mpiid_to_send, md.commxy);
+    MPI_Bcast(data, datasize, MPI_FLOAT, mpiid_to_send, get_MPI_data().commxy);
 }
 
 void Master::sum(int* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_INT, MPI_SUM, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_INT, MPI_SUM, get_MPI_data().commxy);
 }
 
 void Master::sum(double* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_SUM, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_SUM, get_MPI_data().commxy);
 }
 
 void Master::sum(float* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_SUM, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_SUM, get_MPI_data().commxy);
 }
 
 void Master::max(double* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_MAX, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_MAX, get_MPI_data().commxy);
 }
 
 void Master::max(float* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_MAX, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_MAX, get_MPI_data().commxy);
 }
 
 void Master::min(double* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_MIN, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_DOUBLE, MPI_MIN, get_MPI_data().commxy);
 }
 
 void Master::min(float* var, int datasize)
 {
-    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_MIN, md.commxy);
+    MPI_Allreduce(MPI_IN_PLACE, var, datasize, MPI_FLOAT, MPI_MIN, get_MPI_data().commxy);
 }
 
 int Master::calc_mpiid(const int mpicoordx, const int mpicoordy)

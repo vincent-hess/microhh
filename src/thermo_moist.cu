@@ -918,6 +918,8 @@ void Thermo_moist<TF>::backward_device()
     cuda_safe_call(cudaMemcpy(bs.rhorefh.data(), bs.rhorefh_g, nmemsize, cudaMemcpyDeviceToHost));
 
     bs_stats = bs;
+    thl_mean_stats = fields.sp.at("thl")->fld_mean;
+    qt_mean_stats  = fields.sp.at("qt")->fld_mean;
 }
 
 #ifdef USECUDA

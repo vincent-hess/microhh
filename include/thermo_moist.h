@@ -185,6 +185,13 @@ class Thermo_moist : public Thermo<TF>
         Background_state bs;
         Background_state bs_stats;
 
+        #ifdef USECUDA
+        // Mean profiles that belong to bs_stats: the output can run in a task while the
+        // time loop overwrites the profiles of the fields.
+        std::vector<TF> thl_mean_stats;
+        std::vector<TF> qt_mean_stats;
+        #endif
+
         std::unique_ptr<Timedep<TF>> tdep_pbot;
         const std::string tend_name = "buoy";
         const std::string tend_longname = "Buoyancy";

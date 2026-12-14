@@ -43,7 +43,7 @@ class Field3d
                 const std::array<int,3>&);
         ~Field3d();
 
-        int init();
+        int init(const bool sum_errors=true);
 
         // Variables at CPU.
         std::vector<TF> fld;

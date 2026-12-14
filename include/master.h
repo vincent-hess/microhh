@@ -96,7 +96,15 @@ class Master
 
         int get_mpiid() const { return md.mpiid; }
         int calc_mpiid(const int, const int);
+        #ifdef USEOUTPUTTHREAD
+        // In GPU runs with MPI the output can run in a task beside the time loop. Inside the
+        // task the MPI calls use copies of the communicators and their own requests.
+        const MPI_data& get_MPI_data() const { return in_output_task ? md_out : md; }
+        bool get_sw_output_thread() const { return sw_output_thread; }
+        void set_in_output_task(const bool);
+        #else
         const MPI_data& get_MPI_data() const { return md; }
+        #endif
 
         #ifdef USEMPI
         MPI_Request* get_request_ptr();
@@ -115,6 +123,18 @@ class Master
         #ifdef USEMPI
         MPI_Request* reqs;
         int reqsn;
+
+        #ifdef USEOUTPUTTHREAD
+        // Communicators and requests of the output task.
+        MPI_data md_out;
+        MPI_Request* reqs_out;
+        int reqsn_out;
+
+        bool mpi_thread_multiple;
+        bool sw_output_thread;
+        int gpu_device;
+        static thread_local bool in_output_task;
+        #endif
 
         int check_error(int);
         #endif

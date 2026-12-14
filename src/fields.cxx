@@ -639,7 +639,13 @@ std::shared_ptr<Field3d<TF>> Fields<TF>::get_tmp()
         {
             init_tmp_field();
             tmp = atmp.back();
+            #ifdef USEOUTPUTTHREAD
+            // With the output in a task, one process can need a field that the others
+            // do not: no sum of the allocation errors over the processes here.
+            tmp->init(false);
+            #else
             tmp->init();
+            #endif
         }
         else
             tmp = atmp.back();
