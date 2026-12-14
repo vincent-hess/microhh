@@ -755,8 +755,9 @@ void Thermo_dry<TF>::get_temperature_bot(Field3d<TF>& T_bot, bool is_stat)
 }
 
 template<typename TF>
-const std::vector<TF>& Thermo_dry<TF>::get_basestate_vector(std::string name) const
+const std::vector<TF>& Thermo_dry<TF>::get_basestate_vector(std::string name, bool is_stat) const
 {
+    // The base state does not change in time: no separate copy for the output is needed.
     if (name == "p")
         return bs.pref;
     else if (name == "ph")

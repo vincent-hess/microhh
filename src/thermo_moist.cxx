@@ -1863,24 +1863,26 @@ void Thermo_moist<TF>::get_temperature_bot(Field3d<TF>& T_bot, bool is_stat)
 }
 
 template<typename TF>
-const std::vector<TF>& Thermo_moist<TF>::get_basestate_vector(std::string name) const
+const std::vector<TF>& Thermo_moist<TF>::get_basestate_vector(std::string name, bool is_stat) const
 {
+    const Background_state& base = is_stat ? bs_stats : bs;
+
     if (name == "p")
-        return bs.pref;
+        return base.pref;
     else if (name == "ph")
-        return bs.prefh;
+        return base.prefh;
     else if (name == "exner")
-        return bs.exnref;
+        return base.exnref;
     else if (name == "exnerh")
-        return bs.exnrefh;
+        return base.exnrefh;
     else if (name == "rho")
-        return bs.rhoref;
+        return base.rhoref;
     else if (name == "rhoh")
-        return bs.rhorefh;
+        return base.rhorefh;
     else if (name == "thv")
-        return bs.thvref;
+        return base.thvref;
     else if (name == "thvh")
-        return bs.thvrefh;
+        return base.thvrefh;
     else
     {
         std::string error = "Thermo_moist::get_basestate_vector() can't return \"" + name + "\"";

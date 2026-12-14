@@ -771,11 +771,11 @@ void Microphys_2mom_warm<TF>::exec_stats(Stats<TF>& stats, Thermo<TF>& thermo, c
         // Get cloud liquid water specific humidity from thermodynamics
         auto ql = fields.get_tmp();
         ql->loc = gd.sloc;
-        thermo.get_thermo_field(*ql, "ql", false, false);
+        thermo.get_thermo_field(*ql, "ql", false, true);
 
         // Get pressure and exner function from thermodynamics
-        std::vector<TF> p     = thermo.get_basestate_vector("p");
-        std::vector<TF> exner = thermo.get_basestate_vector("exner");
+        std::vector<TF> p     = thermo.get_basestate_vector("p", true);
+        std::vector<TF> exner = thermo.get_basestate_vector("exner", true);
 
         // Microphysics is (partially) handled in XZ slices, to
         // (1) limit the required number of tmp fields
